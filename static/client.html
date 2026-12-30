@@ -697,7 +697,9 @@
 
             // ── Clipboard state ──
             var remoteClipboard = '';
-            var terminalSession = false; // SSH: guacd's terminal pastes on Cmd+V, not Ctrl+V
+            var localClipboard = '';     // last text known to be on this computer
+            var clipboardSentAt = 0;
+            var terminalSession = false; // SSH: drawn by guacd's own terminal
             var panelOpen = false;
             var clipboardPanel = null;
             var clipboardTextarea = null;
@@ -849,6 +851,7 @@
                     if (panelOpen && clipboardTextarea) clipboardTextarea.value = data;
                     if (navigator.clipboard && navigator.clipboard.writeText && document.hasFocus()) {
                         navigator.clipboard.writeText(data).then(function() {
+                            localClipboard = data;
                             setClipboardStatus(rgT('client.clipboard.synced', null, 'Remote clipboard synced.'));
                         }).catch(function() {});
                     }
@@ -863,6 +866,8 @@
                     writer.sendText(text.substring(i, i + 4096));
                 }
                 writer.sendEnd();
+                localClipboard = text;
+                clipboardSentAt = Date.now();
                 setClipboardStatus(rgT('client.clipboard.sent', { count: text.length }, 'Sent to session ({count} chars).'));
             }
 
@@ -2259,27 +2264,35 @@
             // paste event, which needs no permission. readText() is for the
             // shortcuts that aren't a paste locally, such as Ctrl+V on a Mac;
             // Firefox and Safari ask the user there.
-            var isMac = /^mac|ipad|iphone|ipod/i.test(navigator.platform);
             var _pasteIntercepted = false;
             var _awaitedPaste = null;
+            var isMac = /^mac|ipad|iphone|ipod/i.test(navigator.platform);
+            function isPasteKey(e) {
+                // The keyCode finds the key on layouts without a Latin V.
+                return e.key === 'v' || e.key === 'V' || e.keyCode === 86;
+            }
             function sendPaste(e, text) {
-                var isNew = text && text !== remoteClipboard;
-                if (isNew) {
+                // Text copied on the remote may not have reached the local
+                // clipboard. Don't replace it with the older text there.
+                if (text && text !== remoteClipboard && text !== localClipboard) {
                     sendClipboardToRemote(text);
                     remoteClipboard = text;
                 }
-                // A Windows host pastes the previous text if the key comes first.
+                // Ctrl+V is a control character in a terminal, which pastes on
+                // Ctrl with a capital V.
+                var terminalPaste = terminalSession && (e.metaKey || e.shiftKey);
+                var keysym = terminalPaste ? 0x56 : 0x76;
+                // A Windows host pastes the previous text if the key comes right
+                // behind the new text. A terminal has it at once.
+                var wait = terminalSession ? 0 : Math.max(0, clipboardSentAt + 100 - Date.now());
                 setTimeout(function() {
-                    // Ctrl+V is a control character in a terminal. The modifier
-                    // is not down for Cmd, or if it was released in the meantime.
-                    var terminalPaste = terminalSession && (e.metaKey || e.shiftKey);
-                    var modifier = terminalPaste ? 0xFFE7 : 0xFFE3;
-                    var held = keyboard.pressed[modifier] || keyboard.pressed[modifier + 1];
-                    if (!held) client.sendKeyEvent(1, modifier);
-                    client.sendKeyEvent(1, 0x76); // v down
-                    client.sendKeyEvent(0, 0x76); // v up
-                    if (!held) client.sendKeyEvent(0, modifier);
-                }, isNew ? 100 : 0);
+                    // Ctrl is not down for Cmd, or if it was released meanwhile.
+                    var ctrlHeld = keyboard.pressed[0xFFE3] || keyboard.pressed[0xFFE4];
+                    if (!ctrlHeld) client.sendKeyEvent(1, 0xFFE3);
+                    client.sendKeyEvent(1, keysym);
+                    client.sendKeyEvent(0, keysym);
+                    if (!ctrlHeld) client.sendKeyEvent(0, 0xFFE3);
+                }, wait);
             }
             function readAndSendPaste(e) {
                 var clipboardText = '';
@@ -2296,7 +2309,7 @@
             document.addEventListener('keydown', function(e) {
                 // macOS sends no keyup for a key released while Cmd is down.
                 _pasteIntercepted = false;
-                if ((e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V') && !e.altKey && !panelOpen) {
+                if ((e.ctrlKey || (isMac && e.metaKey)) && isPasteKey(e) && !e.altKey && !panelOpen) {
                     e.stopPropagation();
                     _pasteIntercepted = true;
                     // Don't send a held-back Cmd later: it is the Win key.
@@ -2327,10 +2340,11 @@
                 sendPaste(shortcut, e.clipboardData.getData('text/plain'));
             }, true);
             document.addEventListener('keyup', function(e) {
-                if (_pasteIntercepted && (e.key === 'v' || e.key === 'V')) {
+                // Other keyups with Cmd still down would press the Win key again.
+                if (_pasteIntercepted && (e.metaKey || isPasteKey(e))) {
                     e.stopPropagation();
                     e.preventDefault();
-                    _pasteIntercepted = false;
+                    _pasteIntercepted = e.metaKey;
                 }
             }, true);
 
