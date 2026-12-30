@@ -2255,20 +2255,32 @@
             // then sends key events. Firefox shows a one-time permission popup.
             var _pasteIntercepted = false;
             document.addEventListener('keydown', function(e) {
+                // macOS sends no keyup for a key released while Cmd is down.
+                _pasteIntercepted = false;
                 if ((e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V') && !e.altKey && !e.repeat && !panelOpen) {
                     if (navigator.clipboard && navigator.clipboard.readText) {
                         e.stopPropagation();
                         e.preventDefault();
                         _pasteIntercepted = true;
+                        // Cmd must not reach the remote, where it is the Win key.
+                        if (e.metaKey) {
+                            keyboard.reset();
+                            keyboard.modifiers.meta = false;
+                        }
                         navigator.clipboard.readText().then(function(text) {
                             if (text && text !== remoteClipboard) {
                                 sendClipboardToRemote(text);
                                 remoteClipboard = text;
                             }
                         }).catch(function() {}).finally(function() {
-                            // Send Ctrl+V key events to remote after clipboard sync
+                            // Send Ctrl+V key events to remote after clipboard sync.
+                            // Ctrl is not down for Cmd+V, or if it was released
+                            // before the clipboard was read.
+                            var ctrlHeld = keyboard.pressed[0xFFE3] || keyboard.pressed[0xFFE4];
+                            if (!ctrlHeld) client.sendKeyEvent(1, 0xFFE3);
                             client.sendKeyEvent(1, 0x76); // v down
                             client.sendKeyEvent(0, 0x76); // v up
+                            if (!ctrlHeld) client.sendKeyEvent(0, 0xFFE3);
                         });
                     }
                 }
