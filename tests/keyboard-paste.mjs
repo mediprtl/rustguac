@@ -21,7 +21,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f) => readFile(join(root, f), 'utf8');
 const [namespace, keyboardSource, html] = await Promise.all(
     ['static/guac/Namespace.js', 'static/guac/Keyboard.js', 'static/client.html'].map(read));
-const start = html.indexOf('// ── Paste shortcuts ──');
+const start = html.indexOf('// ── Ctrl+V / Cmd+V clipboard sync ──');
 const end = html.indexOf('// Release all held keys when the window loses focus', start);
 assert.ok(start !== -1 && end > start, 'client.html paste handling must exist');
 
