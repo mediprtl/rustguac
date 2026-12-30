@@ -797,7 +797,10 @@
             var maxMonitors = 1;
             var monitorLayout = {};   // index -> {left, top, width, height} in the combined framebuffer
             var monitorWindows = {};  // index -> { win, canvas, ctx, mouse, keyboard, running }
+            // Only guacd's own terminal (SSH) sends a color scheme.
+            var terminalSession = false;
             client.onargv = function(stream, mimetype, name) {
+                if (name === 'color-scheme') terminalSession = true;
                 var reader = new Guacamole.StringReader(stream);
                 var buf = '';
                 reader.ontext = function(t) { buf += t; };
@@ -2262,7 +2265,7 @@
                         e.stopPropagation();
                         e.preventDefault();
                         _pasteIntercepted = true;
-                        // Cmd must not reach the remote, where it is the Win key.
+                        // Don't send a held-back Cmd later: it is the Win key.
                         if (e.metaKey) {
                             keyboard.reset();
                             keyboard.modifiers.meta = false;
@@ -2274,13 +2277,16 @@
                             }
                         }).catch(function() {}).finally(function() {
                             // Send Ctrl+V key events to remote after clipboard sync.
-                            // Ctrl is not down for Cmd+V, or if it was released
-                            // before the clipboard was read.
-                            var ctrlHeld = keyboard.pressed[0xFFE3] || keyboard.pressed[0xFFE4];
-                            if (!ctrlHeld) client.sendKeyEvent(1, 0xFFE3);
+                            // guacd's terminal pastes on Cmd+V instead, and Ctrl+V
+                            // is a control character there. The modifier is not down
+                            // for Cmd, or if it was released during the clipboard read.
+                            var terminalPaste = terminalSession && (e.metaKey || e.shiftKey);
+                            var modifier = terminalPaste ? 0xFFE7 : 0xFFE3;
+                            var held = keyboard.pressed[modifier] || keyboard.pressed[modifier + 1];
+                            if (!held) client.sendKeyEvent(1, modifier);
                             client.sendKeyEvent(1, 0x76); // v down
                             client.sendKeyEvent(0, 0x76); // v up
-                            if (!ctrlHeld) client.sendKeyEvent(0, 0xFFE3);
+                            if (!held) client.sendKeyEvent(0, modifier);
                         });
                     }
                 }
